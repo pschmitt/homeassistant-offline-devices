@@ -39,6 +39,25 @@ copy `custom_components/offline_devices/` into Home Assistant's
 | [Offline detection](docs/detection.md) | Detection criteria, entities, options and repairs |
 | [Legacy shell detector](contrib/legacy-shell/) | Earlier command-line implementation |
 
+## Nix
+
+The flake packages the integration for NixOS. Add it to
+`services.home-assistant.customComponents`:
+
+```nix
+{
+  inputs.offline-devices.url = "github:pschmitt/homeassistant-offline-devices";
+
+  # in a NixOS module
+  services.home-assistant.customComponents = [
+    inputs.offline-devices.packages.${pkgs.stdenv.hostPlatform.system}.offline_devices
+  ];
+}
+```
+
+Or apply `inputs.offline-devices.overlays.default` and use
+`pkgs.home-assistant-custom-components.offline_devices`.
+
 ## License
 
 [GPL-3.0-or-later](LICENSE).
