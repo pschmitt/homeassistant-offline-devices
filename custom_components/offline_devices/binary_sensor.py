@@ -7,8 +7,8 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory
-from homeassistant.core import CoreState, Event, HomeAssistant, callback
+from homeassistant.const import STATE_OFF, EntityCategory
+from homeassistant.core import CoreState, Event, HomeAssistant, State, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -23,6 +23,19 @@ from .const import (
 )
 from .coordinator import OfflineDevicesCoordinator, _meaningful_entities_by_device
 from .entity import SCOPE_ICONS, SCOPE_LABELS, OfflineDevicesEntity
+
+
+def _says_unreachable(platform: str, state: State) -> bool:
+    """Return True when a reachability check itself reports the device as down.
+
+    Such an entity stays available, and so may the last known values next to it,
+    so the device never looks unavailable.
+    """
+    if platform == "ping":
+        return state.domain == "binary_sensor" and state.state == STATE_OFF
+    if platform == "mmonit":
+        return state.attributes.get("host_summary") == "Offline"
+    return False
 
 
 def _should_skip_device(
@@ -245,6 +258,10 @@ class DeviceOfflineBinarySensor(CoordinatorEntity[OfflineDevicesCoordinator], Bi
     def is_on(self) -> bool:
         """Return True when this device is currently reachable.
 
+        A ping or M/Monit check on the device decides when it says the device is
+        down. Otherwise the device is reachable unless all entities are
+        unavailable.
+
         Checks raw entity states directly so that ignored devices (e.g. those
         labelled 'intermittent') still reflect their actual connectivity.
         Uses the coordinator's cached entities_by_device map to avoid re-walking
@@ -256,4 +273,11 @@ class DeviceOfflineBinarySensor(CoordinatorEntity[OfflineDevicesCoordinator], Bi
         states = [s for eid in entity_ids if (s := self.hass.states.get(eid)) is not None]
         if not states:
             return True
+        ent_reg = er.async_get(self.hass)
+        if any(
+            (ent_entry := ent_reg.async_get(state.entity_id)) is not None
+            and _says_unreachable(ent_entry.platform, state)
+            for state in states
+        ):
+            return False
         return not all(s.state == STATE_UNAVAILABLE for s in states)
