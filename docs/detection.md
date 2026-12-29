@@ -13,6 +13,10 @@ Detection responds to entity-state and device/entity-registry changes with a
 debounce. A 60-second poll by default serves as a backstop. The minimum
 offline age defaults to one hour, suppressing brief outages.
 
+The start of an outage survives a Home Assistant restart, so a device that was
+already offline does not get a new grace period. This applies to outages of at
+least five minutes; shorter ones, such as those a shutdown causes, start over.
+
 ## Entities
 
 A single Offline Devices service device exposes:

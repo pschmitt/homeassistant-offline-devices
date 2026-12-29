@@ -18,7 +18,7 @@ from .const import (
     DOMAIN,
     PLATFORMS,
 )
-from .coordinator import OfflineDevicesCoordinator
+from .coordinator import OfflineDevicesCoordinator, offline_since_store
 from .repairs import async_sync_issues
 
 
@@ -46,6 +46,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _ensure_labels_exist(hass, entry.options.get(CONF_IGNORED_LABELS, DEFAULT_IGNORED_LABELS))
 
     coordinator = OfflineDevicesCoordinator(hass, entry)
+    await coordinator.async_load_offline_since()
     await coordinator.async_config_entry_first_refresh()
     coordinator.async_setup_event_listeners()
 
@@ -95,8 +96,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         # Clear any issues this entry raised so they do not linger.
         async_sync_issues(hass, entry, None)
-        hass.data[DOMAIN].pop(entry.entry_id, None)
+        coordinator = hass.data[DOMAIN].pop(entry.entry_id, None)
+        if coordinator is not None:
+            await coordinator.async_save_offline_since()
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the saved outage start times along with the config entry."""
+    await offline_since_store(hass, entry).async_remove()
 
 
 async def _async_reload_on_options(hass: HomeAssistant, entry: ConfigEntry) -> None:

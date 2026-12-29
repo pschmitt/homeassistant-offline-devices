@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_STATE_CHANGED
@@ -12,6 +12,7 @@ from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -36,7 +37,10 @@ from .const import (
     DOMAIN_MATTER,
     DOMAIN_ZHA,
     DOMAIN_ZWAVE,
+    MIN_REMEMBERED_OUTAGE,
+    SAVE_DELAY,
     STATE_UNAVAILABLE,
+    STORAGE_VERSION,
 )
 from .models import OfflineDevice, OfflineReport
 
@@ -120,6 +124,11 @@ def _meaningful_entities_by_device(
     return result
 
 
+def offline_since_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, str]]:
+    """Return the store that keeps outage start times across restarts."""
+    return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+
+
 class OfflineDevicesCoordinator(DataUpdateCoordinator[OfflineReport]):
     """Evaluate which Home Assistant devices are fully unavailable."""
 
@@ -137,6 +146,52 @@ class OfflineDevicesCoordinator(DataUpdateCoordinator[OfflineReport]):
         # Cached by _compute(); read by DeviceOfflineBinarySensor.is_on so that
         # each per-device sensor does not re-walk the full entity registry.
         self.entities_by_device: dict[str, list[str]] = {}
+        # When each ongoing outage began. An entity's last_changed is reset by
+        # every restart, so it cannot tell on its own.
+        self._offline_since: dict[str, datetime] = {}
+        self._store = offline_since_store(hass, config_entry)
+
+    async def async_load_offline_since(self) -> None:
+        """Load the outage start times saved before the last restart."""
+        stored = await self._store.async_load() or {}
+        self._offline_since = {
+            device_id: since
+            for device_id, value in stored.items()
+            if (since := dt_util.parse_datetime(value)) is not None
+        }
+
+    async def async_save_offline_since(self) -> None:
+        """Write the outage start times now, replacing any pending write."""
+        await self._store.async_save(self._offline_since_data())
+
+    @callback
+    def _offline_since_data(self) -> dict[str, str]:
+        """Return the outage start times in their stored form."""
+        return {device_id: since.isoformat() for device_id, since in self._offline_since.items()}
+
+    @callback
+    def _update_offline_since(
+        self, offline_now: list[OfflineDevice], stateless: set[str], now: datetime
+    ) -> None:
+        """Remember ongoing outages and forget those that are over.
+
+        ``stateless`` holds devices whose entities have no state yet, which says
+        nothing about whether they are back.
+        """
+        if self.hass.state is not CoreState.running:
+            return
+        remembered = {
+            device_id: since
+            for device_id, since in self._offline_since.items()
+            if device_id in stateless
+        }
+        for device in offline_now:
+            since = device.offline_since
+            if since is not None and now - since >= timedelta(seconds=MIN_REMEMBERED_OUTAGE):
+                remembered[device.device_id] = since
+        if remembered != self._offline_since:
+            self._offline_since = remembered
+            self._store.async_delay_save(self._offline_since_data, SAVE_DELAY)
 
     @callback
     def async_setup_event_listeners(self) -> None:
@@ -336,6 +391,7 @@ class OfflineDevicesCoordinator(DataUpdateCoordinator[OfflineReport]):
         now = dt_util.utcnow()
 
         report = OfflineReport()
+        stateless: set[str] = set()
         for device in device_registry.devices:
             if device.disabled_by is not None:
                 continue
@@ -381,6 +437,7 @@ class OfflineDevicesCoordinator(DataUpdateCoordinator[OfflineReport]):
                 if state is not None
             ]
             if not states:
+                stateless.add(device.id)
                 continue
             if not all(state.state == STATE_UNAVAILABLE for state in states):
                 continue
@@ -406,6 +463,9 @@ class OfflineDevicesCoordinator(DataUpdateCoordinator[OfflineReport]):
                 (s.last_changed for s in states if s.last_changed is not None),
                 default=None,
             )
+            remembered = self._offline_since.get(device.id)
+            if remembered is not None and (offline_since is None or remembered < offline_since):
+                offline_since = remembered
             offline_device = OfflineDevice(
                 device_id=device.id,
                 name=name,
@@ -425,6 +485,7 @@ class OfflineDevicesCoordinator(DataUpdateCoordinator[OfflineReport]):
                 continue
             report.devices.append(offline_device)
 
+        self._update_offline_since(report.offline_now, stateless, now)
         report.devices.sort(key=lambda device: device.name.casefold())
         report.offline_now.sort(key=lambda device: device.name.casefold())
         return report

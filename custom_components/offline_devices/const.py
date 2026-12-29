@@ -41,6 +41,13 @@ DEFAULT_MIN_OFFLINE_AGE = 3600
 MIN_OFFLINE_AGE = 0
 DEFAULT_ENABLE_REPAIRS = False
 
+# Offline start times are kept on disk so that a restart does not start the
+# grace period over. Only outages of at least this many seconds are kept: the
+# ones a shutdown itself causes are younger.
+MIN_REMEMBERED_OUTAGE = 300
+STORAGE_VERSION = 1
+SAVE_DELAY = 10
+
 # Per-protocol offline age overrides (-1 = inherit the global min_offline_age).
 CONF_MIN_OFFLINE_AGE_ZHA = "min_offline_age_zha"
 CONF_MIN_OFFLINE_AGE_MATTER = "min_offline_age_matter"
