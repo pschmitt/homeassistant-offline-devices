@@ -130,8 +130,6 @@ async def async_setup_entry(
             or _is_orphaned_device(dev_entry, entry.entry_id)
         ):
             ent_reg.async_remove(ent_entry.entity_id)
-            if isinstance(dev_entry, dr.DeviceEntry):
-                dev_reg.async_update_device(dev_entry.id, remove_config_entry_id=entry.entry_id)
 
     # Also sweep the device registry for any external device that still lists
     # this config entry but should no longer have a per-device sensor (e.g.
@@ -145,7 +143,7 @@ async def async_setup_entry(
         if _should_skip_device(
             dev_reg, dev, monitor_service_devices=monitor_service
         ) or _is_orphaned_device(dev, entry.entry_id):
-            dev_reg.async_update_device(dev.id, remove_config_entry_id=entry.entry_id)
+            dev_reg.async_remove_device(dev.id)
 
     initial_entities_map = _meaningful_entities_by_device(ent_reg)
     async_add_entities(
