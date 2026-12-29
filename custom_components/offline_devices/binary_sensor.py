@@ -38,18 +38,31 @@ def _says_unreachable(platform: str, state: State) -> bool:
     return False
 
 
+def _is_service_device(dev_reg: dr.DeviceRegistry, dev_entry: dr.AnyDeviceEntry) -> bool:
+    """Return True for service devices.
+
+    A child device (e.g. one channel of a relay) has no entry type of its own,
+    so its parent decides.
+    """
+    if isinstance(dev_entry, dr.ChildDeviceEntry):
+        parent = dev_reg.async_get(dev_entry.parent_device_id, include_child_devices=False)
+        return parent is not None and parent.entry_type is not None
+    return dev_entry.entry_type is not None
+
+
 def _should_skip_device(
-    dev_entry: dr.DeviceEntry, *, monitor_service_devices: bool = False
+    dev_reg: dr.DeviceRegistry,
+    dev_entry: dr.AnyDeviceEntry,
+    *,
+    monitor_service_devices: bool = False,
 ) -> bool:
     """Return True for devices that should not get a per-device reachable sensor."""
     if dev_entry.disabled_by is not None:
         return True
-    if dev_entry.entry_type is not None and not monitor_service_devices:
-        return True
-    return False
+    return not monitor_service_devices and _is_service_device(dev_reg, dev_entry)
 
 
-def _is_orphaned_device(dev_entry: dr.DeviceEntry, entry_id: str) -> bool:
+def _is_orphaned_device(dev_entry: dr.AnyDeviceEntry, entry_id: str) -> bool:
     """Return True when this config entry is the device's only remaining owner.
 
     Such a device's original integration has been *removed*: offline-devices
@@ -83,11 +96,11 @@ async def async_setup_entry(
     known_device_ids: set[str] = set()
 
     def _make_sensor(
-        dev_entry: dr.DeviceEntry,
+        dev_entry: dr.AnyDeviceEntry,
         entities_map: dict[str, list[str]] | None = None,
     ) -> DeviceOfflineBinarySensor | None:
         """Return a sensor for dev_entry, or None if it should be skipped."""
-        if _should_skip_device(dev_entry, monitor_service_devices=monitor_service):
+        if _should_skip_device(dev_reg, dev_entry, monitor_service_devices=monitor_service):
             return None
         if dev_entry.id in known_device_ids:
             return None
@@ -113,11 +126,11 @@ async def async_setup_entry(
         dev_entry = dev_reg.async_get(device_id)
         if (
             dev_entry is None
-            or _should_skip_device(dev_entry, monitor_service_devices=monitor_service)
+            or _should_skip_device(dev_reg, dev_entry, monitor_service_devices=monitor_service)
             or _is_orphaned_device(dev_entry, entry.entry_id)
         ):
             ent_reg.async_remove(ent_entry.entity_id)
-            if dev_entry is not None:
+            if isinstance(dev_entry, dr.DeviceEntry):
                 dev_reg.async_update_device(dev_entry.id, remove_config_entry_id=entry.entry_id)
 
     # Also sweep the device registry for any external device that still lists
@@ -129,15 +142,15 @@ async def async_setup_entry(
     for dev in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
         if any(identifier[0] == DOMAIN for identifier in dev.identifiers):
             continue
-        if _should_skip_device(dev, monitor_service_devices=monitor_service) or _is_orphaned_device(
-            dev, entry.entry_id
-        ):
+        if _should_skip_device(
+            dev_reg, dev, monitor_service_devices=monitor_service
+        ) or _is_orphaned_device(dev, entry.entry_id):
             dev_reg.async_update_device(dev.id, remove_config_entry_id=entry.entry_id)
 
     initial_entities_map = _meaningful_entities_by_device(ent_reg)
     async_add_entities(
         sensor
-        for dev in dev_reg.devices
+        for dev in (*dev_reg.devices, *dev_reg.child_devices)
         if (sensor := _make_sensor(dev, initial_entities_map)) is not None
     )
 
@@ -241,7 +254,7 @@ class DeviceOfflineBinarySensor(CoordinatorEntity[OfflineDevicesCoordinator], Bi
     def __init__(
         self,
         coordinator: OfflineDevicesCoordinator,
-        dev_entry: dr.DeviceEntry,
+        dev_entry: dr.AnyDeviceEntry,
     ) -> None:
         """Initialize the per-device problem sensor."""
         super().__init__(coordinator)

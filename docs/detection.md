@@ -40,7 +40,8 @@ the `cbi:matter` icon from
 [custom-brand-icons](https://github.com/elax46/custom-brand-icons); install
 that frontend module or change the entity icon if it is unavailable.
 
-Each physical device also gets a `Reachable` diagnostic sensor. It is off when
+Each physical device, and each child device such as one channel of a relay, also
+gets a `Reachable` diagnostic sensor. It is off when
 all the device's meaningful entities are `unavailable`, and also when a Ping
 sensor on the device is off or M/Monit reports the host as offline. That second
 rule applies to this sensor only: a device that is powered off on purpose does
