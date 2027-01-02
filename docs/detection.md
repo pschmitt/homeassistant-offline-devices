@@ -5,8 +5,9 @@ A device counts as offline when all its meaningful entities have been
 non-diagnostic, non-configuration, stateful entities count. Stateless `event.*`
 entities and diagnostic buttons that stay `unknown` do not prevent detection.
 Disabled devices, helper/service devices, ignored integrations, devices with
-ignored labels (by default `intermittent`) and devices matching ignored-name
-substrings are excluded. ZHA and Matter devices are identified through their
+ignored labels (by default `intermittent`), devices matching ignored-name
+substrings, and smart bulbs whose `smart_bulb_relay` relay is switched off are
+excluded. ZHA and Matter devices are identified through their
 device-registry identifiers.
 
 Detection responds to entity-state and device/entity-registry changes with a

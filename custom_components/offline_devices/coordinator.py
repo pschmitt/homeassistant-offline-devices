@@ -100,6 +100,38 @@ def _has_privacy_mode_on(
     return False
 
 
+def _smart_bulb_relay_off_devices(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> set[str]:
+    """Return device IDs of smart bulbs whose smart_bulb_relay relay is off.
+
+    When a relay powering a smart bulb is switched off, the bulb is
+    intentionally unpowered and will inevitably go unavailable.  Suppressing it
+    here avoids duplicating the relay-off alert.
+    """
+    result: set[str] = set()
+    for entry in entity_registry.entities.values():
+        if entry.platform != "smart_bulb_relay" or entry.domain != "switch":
+            continue
+        if entry.disabled_by is not None:
+            continue
+        sw_state = hass.states.get(entry.entity_id)
+        if sw_state is None:
+            continue
+        relay_eid = sw_state.attributes.get("relay_entity_id")
+        light_eid = sw_state.attributes.get("light_entity_id")
+        if not relay_eid or not light_eid:
+            continue
+        relay_state = hass.states.get(relay_eid)
+        if relay_state is None or relay_state.state != "off":
+            continue
+        light_entry = entity_registry.async_get(light_eid)
+        if light_entry is not None and light_entry.device_id:
+            result.add(light_entry.device_id)
+    return result
+
+
 def _meaningful_entities_by_device(
     entity_registry: er.EntityRegistry,
 ) -> dict[str, list[str]]:
@@ -385,6 +417,7 @@ class OfflineDevicesCoordinator(DataUpdateCoordinator[OfflineReport]):
         entity_registry = er.async_get(self.hass)
         area_registry = ar.async_get(self.hass)
         entities_by_device = _meaningful_entities_by_device(entity_registry)
+        relay_off_devices = _smart_bulb_relay_off_devices(self.hass, entity_registry)
         # Cache for DeviceOfflineBinarySensor.is_on — avoids re-walking the
         # full entity registry once per per-device sensor per coordinator refresh.
         self.entities_by_device = entities_by_device
@@ -443,6 +476,9 @@ class OfflineDevicesCoordinator(DataUpdateCoordinator[OfflineReport]):
                 continue
 
             if _has_privacy_mode_on(self.hass, entity_registry, device.id):
+                continue
+
+            if device.id in relay_off_devices:
                 continue
 
             area_name: str | None = None
